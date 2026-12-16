@@ -28,14 +28,66 @@ EDGE_MULTI = {
 }
 VOICE = EDGE_MULTI if VOICE_SET == 'multi' else EDGE_ID
 
-def load_eleven_map():
-    """voices.json: {"default": "ID_SUARA", "N": "ID_SUARA", "AR": "ID_SUARA", ...}"""
+def _get(path):
+    req = urllib.request.Request(ELEVEN_BASE + path, headers={'xi-api-key': ELEVEN_KEY})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+MALE_ORDER = ['N', 'AR', 'BA', 'TE', 'FI', 'JO', 'DA']        # tokoh cowok/narator
+FEMALE_ORDER = ['NA', 'RA', 'SI', 'IJ', 'IB', 'SN']            # tokoh cewek
+
+def build_eleven_map():
+    """Isi voices.json boleh nama suara, ID suara, atau kosong. Yang kosong dipilihkan otomatis dari akun Anda."""
     try:
-        with open('voices.json', encoding='utf-8') as f:
-            return json.load(f)
+        cfg = json.load(open('voices.json', encoding='utf-8'))
     except Exception:
+        cfg = {}
+    try:
+        voices = _get('/v1/voices').get('voices', [])
+    except Exception as e:
+        print('Daftar suara ElevenLabs tidak bisa dibaca:', e, flush=True)
         return {}
-ELEVEN_MAP = load_eleven_map() if ELEVEN_KEY else {}
+    if not voices:
+        return {}
+    def label(v, k):
+        return str((v.get('labels') or {}).get(k, '')).lower()
+    def find(x):
+        x = str(x).strip()
+        if not x or x.upper().startswith('GANTI'):
+            return None
+        for v in voices:
+            if v['voice_id'] == x or v['name'].lower() == x.lower():
+                return v['voice_id']
+        for v in voices:
+            if v['name'].lower().startswith(x.lower()):
+                return v['voice_id']
+        return x if len(x) >= 18 and x.isalnum() else None
+    male = [v for v in voices if label(v, 'gender') == 'male']
+    female = [v for v in voices if label(v, 'gender') == 'female']
+    other = [v for v in voices if v not in male and v not in female]
+    male = sorted(male, key=lambda v: ('narrat' not in label(v, 'use_case'), 'middle' not in label(v, 'age'))) + other
+    female = sorted(female, key=lambda v: ('young' not in label(v, 'age'))) + other
+    if not male:
+        male = voices
+    if not female:
+        female = voices
+    m = {}
+    for order, pool in ((MALE_ORDER, male), (FEMALE_ORDER, female)):
+        for i, who in enumerate(order):
+            m[who] = pool[i % len(pool)]['voice_id']
+    for who, x in cfg.items():
+        if who in ('auto', 'default'):
+            continue
+        vid = find(x)
+        if vid:
+            m[who] = vid
+    d = find(cfg.get('default', ''))
+    if d:
+        m['default'] = d
+    names = {v['voice_id']: v['name'] for v in voices}
+    print('Pembagian suara ElevenLabs:', {k: names.get(v, v) for k, v in m.items()}, flush=True)
+    return m
+ELEVEN_MAP = build_eleven_map() if ELEVEN_KEY else {}
 
 def style(text):
     rate = pitch = vol = 0
